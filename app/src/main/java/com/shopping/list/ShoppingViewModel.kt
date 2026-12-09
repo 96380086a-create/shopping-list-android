@@ -42,6 +42,15 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
     val items: SnapshotStateList<Item>
         get() = current.items
 
+    /** Selected paper / look, see [PaperStyles]. */
+    var styleId by mutableStateOf(prefs.getString(KEY_STYLE, null) ?: PaperStyles.first().id)
+        private set
+
+    fun setStyle(id: String) {
+        styleId = id
+        prefs.edit().putString(KEY_STYLE, id).apply()
+    }
+
     private var lastDeleted: Pair<Int, Item>? = null
     private var lastCleared: List<Item> = emptyList()
     private var lastDeletedList: Pair<Int, ShoppingList>? = null
@@ -255,5 +264,6 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_LISTS = "lists"
         const val KEY_CURRENT = "current"
         const val KEY_OLD_ITEMS = "items"
+        const val KEY_STYLE = "style"
     }
 }

@@ -1,16 +1,17 @@
 package com.shopping.list
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -30,18 +31,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,25 +60,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,7 +83,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -94,30 +104,26 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            // Header colours are dark in every style, so status-bar icons are always light.
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
-            AppTheme {
+            val vm: ShoppingViewModel = viewModel()
+            val style = paperStyle(vm.styleId)
+            SideEffect { window.decorView.setBackgroundColor(style.page.toArgb()) }
+            MaterialTheme(colorScheme = style.colorScheme(), typography = rubikTypography()) {
                 // The app is Hebrew-only, so always lay out right-to-left.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    ShoppingScreen()
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides LayoutDirection.Rtl,
+                    LocalPaper provides style,
+                ) {
+                    ShoppingScreen(vm)
                 }
             }
         }
     }
-}
-
-@Composable
-private fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme(primary = Color(0xFF81C784))
-        else -> lightColorScheme(primary = Color(0xFF2E7D32))
-    }
-    MaterialTheme(colorScheme = colors, content = content)
 }
 
 /** "חלב 2" → ("חלב", 2). A trailing number is treated as the quantity. */
@@ -132,10 +138,13 @@ private fun parseInput(text: String): Pair<String, Int> {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
+private fun ShoppingScreen(vm: ShoppingViewModel) {
+    val paper = LocalPaper.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val listState = rememberLazyListState()
+
     var editing by remember { mutableStateOf<Item?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -143,10 +152,12 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
     var newListDialog by remember { mutableStateOf(false) }
     var renameDialog by remember { mutableStateOf(false) }
     var confirmDeleteList by remember { mutableStateOf(false) }
+    var styleDialog by remember { mutableStateOf(false) }
+    var showBought by remember { mutableStateOf(false) }
 
-    val sorted = vm.items.sortedBy { it.checked }
-    val remaining = vm.items.count { !it.checked }
-    val hasChecked = vm.items.any { it.checked }
+    // Bought items leave the list but are kept, folded into a "נקנו" section at the bottom.
+    val pending = vm.items.filter { !it.checked }
+    val bought = vm.items.filter { it.checked }
 
     fun showUndo(message: String, undo: () -> Unit) {
         scope.launch {
@@ -157,6 +168,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
     }
 
     Scaffold(
+        containerColor = paper.page,
         topBar = {
             TopAppBar(
                 title = {
@@ -164,20 +176,30 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                     Box {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { listsOpen = true },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { listsOpen = true }
+                                .padding(end = 4.dp),
                         ) {
                             Column(Modifier.weight(1f, fill = false)) {
                                 Text(
                                     vm.current.name,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = paper.itemFont,
+                                    fontSize = if (paper.handwriting) 26.sp else 18.sp,
+                                    fontWeight = if (paper.handwriting) null else FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    lineHeight = 26.sp,
                                 )
                                 Text(
-                                    if (vm.items.isEmpty()) "הרשימה ריקה" else "נותרו $remaining מתוך ${vm.items.size}",
+                                    when {
+                                        vm.items.isEmpty() -> "הרשימה ריקה"
+                                        pending.isEmpty() -> "הכל נקנה ✓"
+                                        else -> "נותרו ${pending.size} פריטים"
+                                    },
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = paper.onHeader.copy(alpha = 0.8f),
+                                    lineHeight = 14.sp,
                                 )
                             }
                             Icon(Icons.Filled.ArrowDropDown, contentDescription = "החלפת רשימה")
@@ -203,6 +225,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                                     },
                                     onClick = {
                                         listsOpen = false
+                                        showBought = false
                                         vm.selectList(list)
                                     },
                                 )
@@ -233,8 +256,16 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
+                                text = { Text("עיצוב ורקע") },
+                                onClick = {
+                                    menuOpen = false
+                                    styleDialog = true
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
                                 text = { Text("מחק פריטים שנקנו") },
-                                enabled = hasChecked,
+                                enabled = bought.isNotEmpty(),
                                 onClick = {
                                     menuOpen = false
                                     val n = vm.clearChecked()
@@ -275,7 +306,9 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    containerColor = paper.header,
+                    titleContentColor = paper.onHeader,
+                    actionIconContentColor = paper.onHeader,
                 ),
                 expandedHeight = 56.dp,
             )
@@ -291,28 +324,76 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (vm.items.isEmpty()) {
-            EmptyState(Modifier.padding(padding))
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = padding.calculateTopPadding(),
-                    bottom = padding.calculateBottomPadding() + 4.dp,
-                ),
-            ) {
-                items(sorted, key = { it.id }) { item ->
-                    SwipeableRow(
-                        item = item,
-                        onToggle = { vm.toggle(item) },
-                        onLongPress = { editing = item },
-                        onQuantity = { delta -> vm.changeQuantity(item, delta) },
-                        onDelete = {
-                            if (vm.delete(item)) showUndo("\"${item.name}\" נמחק") { vm.undoDelete() }
-                        },
-                        modifier = Modifier.animateItem(),
-                    )
-                    HorizontalDivider(thickness = 0.5.dp)
+        val top = padding.calculateTopPadding()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    // Every list row is RowHeight tall, so the scroll offset within the first
+                    // visible row is all that's needed to keep the page lines under the rows.
+                    val offset = if (vm.items.isEmpty()) 0 else listState.firstVisibleItemScrollOffset
+                    drawPaper(paper, phase = top.toPx() - offset)
+                },
+        ) {
+            if (vm.items.isEmpty()) {
+                EmptyState(Modifier.padding(padding))
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = top,
+                        bottom = padding.calculateBottomPadding() + RowHeight,
+                    ),
+                ) {
+                    items(pending, key = { it.id }) { item ->
+                        SwipeableRow(
+                            item = item,
+                            onToggle = {
+                                vm.toggle(item)
+                                showUndo("✓ \"${item.name}\" נקנה") { vm.toggle(item) }
+                            },
+                            onLongPress = { editing = item },
+                            onQuantity = { delta -> vm.changeQuantity(item, delta) },
+                            onDelete = {
+                                if (vm.delete(item)) showUndo("\"${item.name}\" נמחק") { vm.undoDelete() }
+                            },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                    if (pending.isEmpty()) {
+                        item(key = "all-done") {
+                            AllDoneRow(Modifier.animateItem())
+                        }
+                    }
+                    if (bought.isNotEmpty()) {
+                        item(key = "bought-header") {
+                            BoughtHeader(
+                                count = bought.size,
+                                expanded = showBought,
+                                onToggle = { showBought = !showBought },
+                                onClear = {
+                                    val n = vm.clearChecked()
+                                    showUndo("נמחקו $n פריטים") { vm.undoClear() }
+                                },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                        if (showBought) {
+                            items(bought, key = { it.id }) { item ->
+                                SwipeableRow(
+                                    item = item,
+                                    onToggle = { vm.toggle(item) },
+                                    onLongPress = { editing = item },
+                                    onQuantity = {},
+                                    onDelete = {
+                                        if (vm.delete(item)) showUndo("\"${item.name}\" נמחק") { vm.undoDelete() }
+                                    },
+                                    modifier = Modifier.animateItem(),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -329,6 +410,14 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
         )
     }
 
+    if (styleDialog) {
+        StyleDialog(
+            selected = vm.styleId,
+            onSelect = { vm.setStyle(it) },
+            onDismiss = { styleDialog = false },
+        )
+    }
+
     if (newListDialog) {
         NameDialog(
             title = "רשימה חדשה",
@@ -337,6 +426,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
             onDismiss = { newListDialog = false },
             onConfirm = { name ->
                 vm.addList(name)
+                showBought = false
                 newListDialog = false
             },
         )
@@ -379,6 +469,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
         AlertDialog(
             onDismissRequest = { confirmClearAll = false },
             title = { Text("לנקות את כל הרשימה?") },
+            text = { Text("גם הפריטים שנקנו יימחקו.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClearAll = false
@@ -393,30 +484,111 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
 
 @Composable
 private fun EmptyState(modifier: Modifier = Modifier) {
+    val paper = LocalPaper.current
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            Icons.Filled.ShoppingCart,
-            contentDescription = null,
-            modifier = Modifier.size(56.dp),
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+        Box(
+            Modifier
+                .size(88.dp)
+                .clip(CircleShape)
+                .background(paper.accent.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.ShoppingCart,
+                contentDescription = null,
+                modifier = Modifier.size(48.dp),
+                tint = paper.accent,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "הרשימה ריקה",
+            fontFamily = paper.itemFont,
+            fontSize = if (paper.handwriting) 30.sp else 20.sp,
+            fontWeight = if (paper.handwriting) null else FontWeight.Bold,
+            color = paper.ink,
         )
-        Spacer(Modifier.size(8.dp))
-        Text("אין פריטים ברשימה", fontWeight = FontWeight.Bold)
         Text(
             "הקלד פריט למטה. מספר בסוף = כמות\n(למשל: ביצים 2)",
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = paper.ink.copy(alpha = 0.65f),
         )
     }
 }
 
 @Composable
+private fun AllDoneRow(modifier: Modifier = Modifier) {
+    val paper = LocalPaper.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(RowHeight)
+            .drawBehind { drawPaper(paper) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            "🎉 כל הפריטים נקנו!",
+            fontFamily = paper.itemFont,
+            fontSize = if (paper.handwriting) 24.sp else 16.sp,
+            color = paper.accent,
+        )
+    }
+}
+
+@Composable
+private fun BoughtHeader(
+    count: Int,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val paper = LocalPaper.current
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "arrow")
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(RowHeight)
+            .drawBehind { drawPaper(paper) }
+            .clickable(onClick = onToggle)
+            .padding(start = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = paper.accent,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "נקנו ($count)",
+            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            color = paper.ink.copy(alpha = 0.75f),
+        )
+        Icon(
+            Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "הסתר" else "הצג",
+            tint = paper.ink.copy(alpha = 0.75f),
+            modifier = Modifier.rotate(rotation),
+        )
+        Spacer(Modifier.weight(1f))
+        if (expanded) {
+            TextButton(onClick = onClear) { Text("מחק הכל", fontSize = 13.sp) }
+        }
+    }
+}
+
+@Composable
 private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
+    val paper = LocalPaper.current
     var text by remember { mutableStateOf("") }
     val submit = {
         if (text.isNotBlank()) {
@@ -424,7 +596,7 @@ private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
             text = ""
         }
     }
-    Surface(tonalElevation = 3.dp, modifier = modifier) {
+    Box(modifier = Modifier.background(paper.bar).then(modifier)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -434,10 +606,16 @@ private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
                 onValueChange = { text = it },
                 placeholder = { Text("הוסף פריט…", fontSize = 15.sp) },
                 singleLine = true,
+                shape = RoundedCornerShape(24.dp),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 // Keep the keyboard open after adding, so several items can be typed in a row.
                 keyboardActions = KeyboardActions(onDone = { submit() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = paper.page,
+                    unfocusedContainerColor = paper.page,
+                    unfocusedBorderColor = paper.ink.copy(alpha = 0.25f),
+                ),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(6.dp))
@@ -498,52 +676,156 @@ private fun ItemRow(
     onLongPress: () -> Unit,
     onQuantity: (Int) -> Unit,
 ) {
-    val faded = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    Surface {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .combinedClickable(onClick = onToggle, onLongClick = onLongPress)
-                .padding(start = 4.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(checked = item.checked, onCheckedChange = { onToggle() })
-            Text(
-                text = item.name,
-                fontSize = 16.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textDecoration = if (item.checked) TextDecoration.LineThrough else null,
-                color = if (item.checked) faded else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            if (item.checked) {
-                if (item.quantity > 1) {
-                    Text("×${item.quantity}", color = faded, modifier = Modifier.padding(horizontal = 12.dp))
-                }
-            } else {
-                QtyButton("−", enabled = item.quantity > 1) { onQuantity(-1) }
+    val paper = LocalPaper.current
+    val color = if (item.checked) paper.inkFaded else paper.ink
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(RowHeight)
+            .drawBehind { drawPaper(paper) }
+            .combinedClickable(onClick = onToggle, onLongClick = onLongPress)
+            .padding(start = 4.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = item.checked,
+            onCheckedChange = { onToggle() },
+            colors = CheckboxDefaults.colors(
+                checkedColor = paper.accent,
+                uncheckedColor = paper.ink.copy(alpha = 0.55f),
+                checkmarkColor = paper.onAccent,
+            ),
+        )
+        Spacer(Modifier.width(if (paper.margin != null) 10.dp else 2.dp))
+        Text(
+            text = item.name,
+            fontFamily = paper.itemFont,
+            fontSize = if (paper.handwriting) 24.sp else 16.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textDecoration = if (item.checked) TextDecoration.LineThrough else null,
+            color = color,
+            modifier = Modifier.weight(1f),
+        )
+        if (item.checked) {
+            if (item.quantity > 1) {
+                Text(
+                    "×${item.quantity}",
+                    color = color,
+                    fontFamily = paper.itemFont,
+                    fontSize = if (paper.handwriting) 22.sp else 15.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
+        } else {
+            QtyButton("−", enabled = item.quantity > 1) { onQuantity(-1) }
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (item.quantity > 1) paper.accent.copy(alpha = 0.15f) else paper.page.copy(alpha = 0f)),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     "${item.quantity}",
                     fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = paper.ink,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(24.dp),
                 )
-                QtyButton("+") { onQuantity(1) }
             }
+            QtyButton("+") { onQuantity(1) }
         }
     }
 }
 
 @Composable
 private fun QtyButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val paper = LocalPaper.current
     TextButton(
         onClick = onClick,
         enabled = enabled,
         contentPadding = PaddingValues(0.dp),
         modifier = Modifier.size(40.dp),
-    ) { Text(label, fontSize = 20.sp) }
+    ) {
+        Text(
+            label,
+            fontSize = 22.sp,
+            color = if (enabled) paper.accent else paper.ink.copy(alpha = 0.2f),
+        )
+    }
+}
+
+@Composable
+private fun StyleDialog(selected: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("עיצוב ורקע") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                PaperStyles.forEach { style ->
+                    val isSelected = style.id == selected
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(style.id) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // A small swatch of the paper, with its header strip on top.
+                        Column(
+                            Modifier
+                                .size(width = 52.dp, height = 44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+                                    shape = RoundedCornerShape(8.dp),
+                                ),
+                        ) {
+                            Box(Modifier.fillMaxWidth().height(10.dp).background(style.header))
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .drawBehind {
+                                        drawRect(style.page)
+                                        val step = 8.dp.toPx()
+                                        val stroke = 1.dp.toPx()
+                                        var y = step
+                                        while (y < size.height) {
+                                            drawLine(
+                                                style.line.copy(alpha = maxOf(style.line.alpha, 0.6f)),
+                                                Offset(0f, y),
+                                                Offset(size.width, y),
+                                                stroke,
+                                            )
+                                            y += step
+                                        }
+                                        style.margin?.let { m ->
+                                            val x = size.width - 10.dp.toPx()
+                                            drawLine(m, Offset(x, 0f), Offset(x, size.height), stroke)
+                                        }
+                                    },
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            style.name,
+                            fontFamily = style.itemFont,
+                            fontSize = if (style.handwriting) 22.sp else 16.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isSelected) {
+                            Icon(Icons.Filled.Check, contentDescription = "נבחר", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("סגור") } },
+    )
 }
 
 @Composable
