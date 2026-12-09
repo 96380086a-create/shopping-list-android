@@ -416,7 +416,10 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
     if (styleDialog) {
         StyleDialog(
             selected = vm.styleId,
-            onSelect = { vm.setStyle(it) },
+            onSelect = {
+                vm.setStyle(it)
+                styleDialog = false
+            },
             onDismiss = { styleDialog = false },
         )
     }
@@ -827,7 +830,8 @@ private fun StyleDialog(selected: String, onSelect: (String) -> Unit, onDismiss:
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("סגור") } },
+        // Picking a style closes the dialog; tapping outside also closes it.
+        confirmButton = {},
     )
 }
 
