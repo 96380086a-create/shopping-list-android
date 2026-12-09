@@ -51,6 +51,15 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString(KEY_STYLE, id).apply()
     }
 
+    /** Font for list items; [AUTO_FONT] means "the font that suits the chosen paper". */
+    var fontId by mutableStateOf(prefs.getString(KEY_FONT, null) ?: AUTO_FONT)
+        private set
+
+    fun setFont(id: String) {
+        fontId = id
+        prefs.edit().putString(KEY_FONT, id).apply()
+    }
+
     private var lastDeleted: Pair<Int, Item>? = null
     private var lastCleared: List<Item> = emptyList()
     private var lastDeletedList: Pair<Int, ShoppingList>? = null
@@ -252,5 +261,6 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_CURRENT = "current"
         const val KEY_OLD_ITEMS = "items"
         const val KEY_STYLE = "style"
+        const val KEY_FONT = "font"
     }
 }

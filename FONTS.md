@@ -1,7 +1,8 @@
 # Fonts
 
-The app bundles these fonts from Google Fonts, both licensed under the SIL Open Font License 1.1
-(https://openfontlicense.org):
+The app bundles these fonts from Google Fonts, all licensed under the SIL Open Font License 1.1
+(https://openfontlicense.org). Files are in `app/src/main/res/font/`.
 
-- **Gveret Levin** – Copyright (c) Alef Type Foundry. `app/src/main/res/font/gveret_levin.ttf`
-- **Rubik** – Copyright 2015 The Rubik Project Authors. `app/src/main/res/font/rubik_*.ttf`
+Gveret Levin, Amatic SC, Karantina, Rubik, Heebo, Varela Round, Secular One, Suez One,
+Miriam Libre, Frank Ruhl Libre, David Libre, Bellefair, Noto Rashi Hebrew.
+Copyright belongs to their respective authors as listed on fonts.google.com.

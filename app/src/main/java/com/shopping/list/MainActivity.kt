@@ -85,7 +85,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +115,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalLayoutDirection provides LayoutDirection.Rtl,
                     LocalPaper provides style,
+                    LocalItemFont provides itemFont(if (vm.fontId == AUTO_FONT) style.fontId else vm.fontId),
                 ) {
                     ShoppingScreen(vm)
                 }
@@ -138,6 +138,7 @@ private fun parseInput(text: String): Pair<String, Int> {
 @Composable
 private fun ShoppingScreen(vm: ShoppingViewModel) {
     val paper = LocalPaper.current
+    val font = LocalItemFont.current
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -151,6 +152,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
     var confirmDeleteList by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
+    var fontDialog by remember { mutableStateOf(false) }
     var showBought by remember { mutableStateOf(false) }
 
     // Bought items leave the list but are kept, folded into a "נקנו" section at the bottom.
@@ -182,9 +184,8 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
                             Column(Modifier.weight(1f, fill = false)) {
                                 Text(
                                     vm.current.name,
-                                    fontFamily = paper.itemFont,
-                                    fontSize = if (paper.handwriting) 26.sp else 18.sp,
-                                    fontWeight = if (paper.handwriting) null else FontWeight.Bold,
+                                    fontFamily = font.family,
+                                    fontSize = font.size(18f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     lineHeight = 26.sp,
@@ -324,7 +325,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
                     // Every list row is RowHeight tall, so the scroll offset within the first
                     // visible row is all that's needed to keep the page lines under the rows.
                     val offset = if (vm.items.isEmpty()) 0 else listState.firstVisibleItemScrollOffset
-                    drawPaper(paper, phase = top.toPx() - offset)
+                    drawPaper(paper, phase = top.toPx() - offset, top = top.toPx())
                 },
         ) {
             if (vm.items.isEmpty()) {
@@ -405,11 +406,28 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
     if (settingsDialog) {
         SettingsDialog(
             styleName = paper.name,
+            fontName = if (vm.fontId == AUTO_FONT) "אוטומטי (${font.name})" else font.name,
             onOpenStyle = {
                 settingsDialog = false
                 styleDialog = true
             },
+            onOpenFont = {
+                settingsDialog = false
+                fontDialog = true
+            },
             onDismiss = { settingsDialog = false },
+        )
+    }
+
+    if (fontDialog) {
+        FontDialog(
+            selected = vm.fontId,
+            paperFont = itemFont(paper.fontId),
+            onSelect = {
+                vm.setFont(it)
+                fontDialog = false
+            },
+            onDismiss = { fontDialog = false },
         )
     }
 
@@ -491,6 +509,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
 @Composable
 private fun EmptyState(modifier: Modifier = Modifier) {
     val paper = LocalPaper.current
+    val font = LocalItemFont.current
     Column(
         modifier = modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.Center,
@@ -513,9 +532,8 @@ private fun EmptyState(modifier: Modifier = Modifier) {
         Spacer(Modifier.height(12.dp))
         Text(
             "הרשימה ריקה",
-            fontFamily = paper.itemFont,
-            fontSize = if (paper.handwriting) 30.sp else 20.sp,
-            fontWeight = if (paper.handwriting) null else FontWeight.Bold,
+            fontFamily = font.family,
+            fontSize = font.size(20f),
             color = paper.ink,
         )
         Text(
@@ -530,18 +548,18 @@ private fun EmptyState(modifier: Modifier = Modifier) {
 @Composable
 private fun AllDoneRow(modifier: Modifier = Modifier) {
     val paper = LocalPaper.current
+    val font = LocalItemFont.current
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(RowHeight)
-            .drawBehind { drawPaper(paper) },
+            .height(RowHeight),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
             "🎉 כל הפריטים נקנו!",
-            fontFamily = paper.itemFont,
-            fontSize = if (paper.handwriting) 24.sp else 16.sp,
+            fontFamily = font.family,
+            fontSize = font.size(16f),
             color = paper.accent,
         )
     }
@@ -561,7 +579,6 @@ private fun BoughtHeader(
         modifier = modifier
             .fillMaxWidth()
             .height(RowHeight)
-            .drawBehind { drawPaper(paper) }
             .clickable(onClick = onToggle)
             .padding(start = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -651,7 +668,8 @@ private fun SwipeableRow(
         state = state,
         modifier = modifier,
         backgroundContent = {
-            Box(
+            // Rows are see-through so the paper texture shows; the red strip is drawn only while swiping.
+            if (state.dismissDirection != SwipeToDismissBoxValue.Settled) Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.errorContainer)
@@ -670,7 +688,13 @@ private fun SwipeableRow(
             }
         },
     ) {
-        ItemRow(item, onToggle, onLongPress, onQuantity)
+        ItemRow(
+            item = item,
+            swiping = state.dismissDirection != SwipeToDismissBoxValue.Settled,
+            onToggle = onToggle,
+            onLongPress = onLongPress,
+            onQuantity = onQuantity,
+        )
     }
 }
 
@@ -678,17 +702,19 @@ private fun SwipeableRow(
 @Composable
 private fun ItemRow(
     item: Item,
+    swiping: Boolean,
     onToggle: () -> Unit,
     onLongPress: () -> Unit,
     onQuantity: (Int) -> Unit,
 ) {
     val paper = LocalPaper.current
+    val font = LocalItemFont.current
     val color = if (item.checked) paper.inkFaded else paper.ink
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(RowHeight)
-            .drawBehind { drawPaper(paper) }
+            .drawBehind { if (swiping) drawPaper(paper, texture = false) }
             .combinedClickable(onClick = onToggle, onLongClick = onLongPress)
             .padding(start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -705,8 +731,8 @@ private fun ItemRow(
         Spacer(Modifier.width(if (paper.margin != null) 10.dp else 2.dp))
         Text(
             text = item.name,
-            fontFamily = paper.itemFont,
-            fontSize = if (paper.handwriting) 24.sp else 16.sp,
+            fontFamily = font.family,
+            fontSize = font.size(16f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textDecoration = if (item.checked) TextDecoration.LineThrough else null,
@@ -718,8 +744,8 @@ private fun ItemRow(
                 Text(
                     "×${item.quantity}",
                     color = color,
-                    fontFamily = paper.itemFont,
-                    fontSize = if (paper.handwriting) 22.sp else 15.sp,
+                    fontFamily = font.family,
+                    fontSize = font.size(15f),
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
@@ -795,32 +821,14 @@ private fun StyleDialog(selected: String, onSelect: (String) -> Unit, onDismiss:
                             Box(
                                 Modifier
                                     .fillMaxSize()
-                                    .drawBehind {
-                                        drawRect(style.page)
-                                        val step = 8.dp.toPx()
-                                        val stroke = 1.dp.toPx()
-                                        var y = step
-                                        while (y < size.height) {
-                                            drawLine(
-                                                style.line.copy(alpha = maxOf(style.line.alpha, 0.6f)),
-                                                Offset(0f, y),
-                                                Offset(size.width, y),
-                                                stroke,
-                                            )
-                                            y += step
-                                        }
-                                        style.margin?.let { m ->
-                                            val x = size.width - 10.dp.toPx()
-                                            drawLine(m, Offset(x, 0f), Offset(x, size.height), stroke)
-                                        }
-                                    },
+                                    .drawBehind { drawPaper(style) },
                             )
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
                             style.name,
-                            fontFamily = style.itemFont,
-                            fontSize = if (style.handwriting) 22.sp else 16.sp,
+                            fontFamily = itemFont(style.fontId).family,
+                            fontSize = itemFont(style.fontId).size(15f),
                             modifier = Modifier.weight(1f),
                         )
                         if (isSelected) {
@@ -895,5 +903,48 @@ private fun NameDialog(
             TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
+    )
+}
+
+@Composable
+private fun FontDialog(
+    selected: String,
+    paperFont: ItemFont,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    @Composable
+    fun Option(id: String, title: String, family: androidx.compose.ui.text.font.FontFamily, size: androidx.compose.ui.unit.TextUnit) {
+        val isSelected = id == selected
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onSelect(id) }
+                .padding(vertical = 6.dp, horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("חלב, לחם, ביצים", fontFamily = family, fontSize = size, maxLines = 1)
+            }
+            if (isSelected) {
+                Icon(Icons.Filled.Check, contentDescription = "נבחר", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("גופן") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Option(AUTO_FONT, "אוטומטי – לפי העיצוב (${paperFont.name})", paperFont.family, paperFont.size(17f))
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                ItemFonts.forEach { f -> Option(f.id, f.name, f.family, f.size(17f)) }
+            }
+        },
+        // Picking a font closes the dialog; tapping outside also closes it.
+        confirmButton = {},
     )
 }

@@ -60,7 +60,13 @@ private fun friendlyError(e: Throwable): String = when (e) {
 }
 
 @Composable
-fun SettingsDialog(styleName: String, onOpenStyle: () -> Unit, onDismiss: () -> Unit) {
+fun SettingsDialog(
+    styleName: String,
+    fontName: String,
+    onOpenStyle: () -> Unit,
+    onOpenFont: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val (installedCode, installedName) = remember { Updater.installedVersion(context) }
@@ -102,6 +108,31 @@ fun SettingsDialog(styleName: String, onOpenStyle: () -> Unit, onDismiss: () -> 
                     Column(Modifier.weight(1f)) {
                         Text("עיצוב ורקע", fontWeight = FontWeight.Medium)
                         Text(styleName, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
+                }
+
+                // Font
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenFont)
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "א",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.width(24.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("גופן", fontWeight = FontWeight.Medium)
+                        Text(fontName, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
                 }
