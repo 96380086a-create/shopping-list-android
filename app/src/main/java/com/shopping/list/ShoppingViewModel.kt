@@ -2,7 +2,12 @@ package com.shopping.list
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.lifecycle.AndroidViewModel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -14,19 +19,87 @@ data class Item(
     val checked: Boolean = false,
 )
 
+class ShoppingList(
+    val id: Long,
+    name: String,
+    val items: SnapshotStateList<Item> = mutableStateListOf(),
+) {
+    var name by mutableStateOf(name)
+}
+
 class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("shopping", Context.MODE_PRIVATE)
 
-    /** All items, in insertion order. The UI sorts unchecked first. */
-    val items = mutableStateListOf<Item>()
+    val lists = mutableStateListOf<ShoppingList>()
+    var currentId by mutableLongStateOf(0L)
+        private set
+
+    val current: ShoppingList
+        get() = lists.firstOrNull { it.id == currentId } ?: lists.first()
+
+    /** Items of the current list, in insertion order. The UI sorts unchecked first. */
+    val items: SnapshotStateList<Item>
+        get() = current.items
 
     private var lastDeleted: Pair<Int, Item>? = null
     private var lastCleared: List<Item> = emptyList()
+    private var lastDeletedList: Pair<Int, ShoppingList>? = null
 
     init {
         load()
+        if (lists.isEmpty()) {
+            lists.add(ShoppingList(newId(), DEFAULT_NAME))
+        }
+        if (lists.none { it.id == currentId }) currentId = lists.first().id
     }
+
+    // ---------- Lists ----------
+
+    fun selectList(list: ShoppingList) {
+        currentId = list.id
+        lastDeleted = null
+        lastCleared = emptyList()
+        save()
+    }
+
+    fun addList(rawName: String) {
+        val name = rawName.trim()
+        if (name.isEmpty()) return
+        val list = ShoppingList(newId(), name)
+        lists.add(list)
+        selectList(list)
+    }
+
+    fun renameList(list: ShoppingList, rawName: String) {
+        val name = rawName.trim()
+        if (name.isEmpty()) return
+        list.name = name
+        save()
+    }
+
+    /** Deletes the list; if it was the last one, an empty default list takes its place. */
+    fun deleteList(list: ShoppingList) {
+        val index = lists.indexOfFirst { it.id == list.id }
+        if (index < 0) return
+        lists.removeAt(index)
+        lastDeletedList = index to list
+        if (lists.isEmpty()) lists.add(ShoppingList(newId(), DEFAULT_NAME))
+        if (currentId == list.id) currentId = lists[(index - 1).coerceIn(0, lists.size - 1)].id
+        save()
+    }
+
+    fun undoDeleteList() {
+        val (index, list) = lastDeletedList ?: return
+        // Drop the auto-created placeholder if it is still empty.
+        if (lists.size == 1 && lists[0].items.isEmpty() && lists[0].name == DEFAULT_NAME) lists.clear()
+        lists.add(index.coerceAtMost(lists.size), list)
+        currentId = list.id
+        lastDeletedList = null
+        save()
+    }
+
+    // ---------- Items in the current list ----------
 
     fun add(rawName: String, quantity: Int) {
         val name = rawName.trim()
@@ -37,7 +110,7 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
             val old = items[existing]
             items[existing] = old.copy(quantity = old.quantity + quantity)
         } else {
-            items.add(Item(id = System.nanoTime(), name = name, quantity = quantity.coerceAtLeast(1)))
+            items.add(Item(id = newId(), name = name, quantity = quantity.coerceAtLeast(1)))
         }
         save()
     }
@@ -90,15 +163,23 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
 
     fun shareText(): String {
         val pending = items.filter { !it.checked }
-        if (pending.isEmpty()) return "רשימת הקניות ריקה"
+        if (pending.isEmpty()) return "הרשימה \"${current.name}\" ריקה"
         return buildString {
-            appendLine("🛒 רשימת קניות:")
+            appendLine("🛒 ${current.name}:")
             pending.forEach { item ->
                 append("• ").append(item.name)
                 if (item.quantity > 1) append(" ×").append(item.quantity)
                 appendLine()
             }
         }.trimEnd()
+    }
+
+    // ---------- Persistence ----------
+
+    private var lastId = 0L
+    private fun newId(): Long {
+        lastId = maxOf(System.currentTimeMillis(), lastId + 1)
+        return lastId
     }
 
     private inline fun update(id: Long, change: (Item) -> Item) {
@@ -108,39 +189,71 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         save()
     }
 
+    private fun parseItems(arr: JSONArray): List<Item> = (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        Item(
+            id = o.getLong("id"),
+            name = o.getString("name"),
+            quantity = o.optInt("qty", 1),
+            checked = o.optBoolean("checked", false),
+        )
+    }
+
     private fun load() {
-        val json = prefs.getString(KEY, null) ?: return
         runCatching {
-            val arr = JSONArray(json)
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                items.add(
-                    Item(
-                        id = o.getLong("id"),
-                        name = o.getString("name"),
-                        quantity = o.optInt("qty", 1),
-                        checked = o.optBoolean("checked", false),
-                    )
-                )
+            val json = prefs.getString(KEY_LISTS, null)
+            if (json != null) {
+                val arr = JSONArray(json)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val list = ShoppingList(o.getLong("id"), o.getString("name"))
+                    list.items.addAll(parseItems(o.getJSONArray("items")))
+                    lists.add(list)
+                }
+                currentId = prefs.getLong(KEY_CURRENT, 0L)
+            } else {
+                // Version 1 stored a single list under "items" – migrate it.
+                val old = prefs.getString(KEY_OLD_ITEMS, null) ?: return@runCatching
+                val list = ShoppingList(newId(), DEFAULT_NAME)
+                list.items.addAll(parseItems(JSONArray(old)))
+                lists.add(list)
+                currentId = list.id
+                save()
+                prefs.edit().remove(KEY_OLD_ITEMS).apply()
             }
         }
+        // Item ids from version 1 were nanoTime values; keep new ids above every existing one.
+        lastId = maxOf(
+            lastId,
+            lists.maxOfOrNull { l -> maxOf(l.id, l.items.maxOfOrNull { it.id } ?: 0L) } ?: 0L,
+        )
     }
 
     private fun save() {
         val arr = JSONArray()
-        items.forEach {
-            arr.put(
-                JSONObject()
-                    .put("id", it.id)
-                    .put("name", it.name)
-                    .put("qty", it.quantity)
-                    .put("checked", it.checked)
-            )
+        lists.forEach { list ->
+            val items = JSONArray()
+            list.items.forEach {
+                items.put(
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("name", it.name)
+                        .put("qty", it.quantity)
+                        .put("checked", it.checked)
+                )
+            }
+            arr.put(JSONObject().put("id", list.id).put("name", list.name).put("items", items))
         }
-        prefs.edit().putString(KEY, arr.toString()).apply()
+        prefs.edit()
+            .putString(KEY_LISTS, arr.toString())
+            .putLong(KEY_CURRENT, currentId)
+            .apply()
     }
 
     private companion object {
-        const val KEY = "items"
+        const val DEFAULT_NAME = "רשימה ראשית"
+        const val KEY_LISTS = "lists"
+        const val KEY_CURRENT = "current"
+        const val KEY_OLD_ITEMS = "items"
     }
 }

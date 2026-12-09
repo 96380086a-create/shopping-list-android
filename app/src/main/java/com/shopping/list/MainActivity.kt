@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
@@ -136,6 +139,10 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
     var editing by remember { mutableStateOf<Item?>(null) }
     var confirmClearAll by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var listsOpen by remember { mutableStateOf(false) }
+    var newListDialog by remember { mutableStateOf(false) }
+    var renameDialog by remember { mutableStateOf(false) }
+    var confirmDeleteList by remember { mutableStateOf(false) }
 
     val sorted = vm.items.sortedBy { it.checked }
     val remaining = vm.items.count { !it.checked }
@@ -153,13 +160,63 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("רשימת קניות", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            if (vm.items.isEmpty()) "הרשימה ריקה" else "נותרו $remaining מתוך ${vm.items.size}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    // Tap the title to switch between lists.
+                    Box {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { listsOpen = true },
+                        ) {
+                            Column(Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    vm.current.name,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (vm.items.isEmpty()) "הרשימה ריקה" else "נותרו $remaining מתוך ${vm.items.size}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.Filled.ArrowDropDown, contentDescription = "החלפת רשימה")
+                        }
+                        DropdownMenu(expanded = listsOpen, onDismissRequest = { listsOpen = false }) {
+                            vm.lists.forEach { list ->
+                                val left = list.items.count { !it.checked }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (left > 0) "${list.name} ($left)" else list.name,
+                                            fontWeight = if (list.id == vm.currentId) FontWeight.Bold else null,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        if (list.id == vm.currentId) {
+                                            Icon(Icons.Filled.Check, contentDescription = null)
+                                        } else {
+                                            Spacer(Modifier.size(24.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        listsOpen = false
+                                        vm.selectList(list)
+                                    },
+                                )
+                            }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("רשימה חדשה") },
+                                leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                                onClick = {
+                                    listsOpen = false
+                                    newListDialog = true
+                                },
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -190,6 +247,28 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                                 onClick = {
                                     menuOpen = false
                                     confirmClearAll = true
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("רשימה חדשה") },
+                                onClick = {
+                                    menuOpen = false
+                                    newListDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("שינוי שם הרשימה") },
+                                onClick = {
+                                    menuOpen = false
+                                    renameDialog = true
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("מחיקת הרשימה") },
+                                onClick = {
+                                    menuOpen = false
+                                    confirmDeleteList = true
                                 },
                             )
                         }
@@ -247,6 +326,52 @@ private fun ShoppingScreen(vm: ShoppingViewModel = viewModel()) {
                 vm.edit(item, name, qty)
                 editing = null
             },
+        )
+    }
+
+    if (newListDialog) {
+        NameDialog(
+            title = "רשימה חדשה",
+            initial = "",
+            confirmLabel = "צור",
+            onDismiss = { newListDialog = false },
+            onConfirm = { name ->
+                vm.addList(name)
+                newListDialog = false
+            },
+        )
+    }
+
+    if (renameDialog) {
+        val list = vm.current
+        NameDialog(
+            title = "שינוי שם הרשימה",
+            initial = list.name,
+            confirmLabel = "שמור",
+            onDismiss = { renameDialog = false },
+            onConfirm = { name ->
+                vm.renameList(list, name)
+                renameDialog = false
+            },
+        )
+    }
+
+    if (confirmDeleteList) {
+        val list = vm.current
+        AlertDialog(
+            onDismissRequest = { confirmDeleteList = false },
+            title = { Text("למחוק את הרשימה \"${list.name}\"?") },
+            text = {
+                if (list.items.isNotEmpty()) Text("כל ${list.items.size} הפריטים שבה יימחקו.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteList = false
+                    vm.deleteList(list)
+                    showUndo("הרשימה \"${list.name}\" נמחקה") { vm.undoDeleteList() }
+                }) { Text("מחק") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteList = false }) { Text("ביטול") } },
         )
     }
 
@@ -450,6 +575,35 @@ private fun EditDialog(item: Item, onDismiss: () -> Unit, onSave: (String, Int) 
                 onClick = { onSave(name, qty.toIntOrNull() ?: 1) },
                 enabled = name.isNotBlank(),
             ) { Text("שמור") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
+    )
+}
+
+@Composable
+private fun NameDialog(
+    title: String,
+    initial: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = { Text("למשל: סופר, פארם, חג") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onConfirm(name) }),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text(confirmLabel) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
     )
