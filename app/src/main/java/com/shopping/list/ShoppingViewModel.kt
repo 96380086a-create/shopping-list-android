@@ -170,19 +170,6 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         save()
     }
 
-    fun shareText(): String {
-        val pending = items.filter { !it.checked }
-        if (pending.isEmpty()) return "הרשימה \"${current.name}\" ריקה"
-        return buildString {
-            appendLine("🛒 ${current.name}:")
-            pending.forEach { item ->
-                append("• ").append(item.name)
-                if (item.quantity > 1) append(" ×").append(item.quantity)
-                appendLine()
-            }
-        }.trimEnd()
-    }
-
     // ---------- Persistence ----------
 
     private var lastId = 0L
