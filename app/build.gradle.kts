@@ -19,25 +19,21 @@ android {
         versionName = if (ciBuild != null) "1.3.$ciBuild" else "1.3-dev"
     }
 
-    // A permanent key lets each new APK install over the previous one (needed by the updater).
-    // CI writes it from the KEYSTORE_BASE64 / KEYSTORE_PASSWORD repository secrets.
-    val releaseKey = rootProject.file("release.jks")
-    val keyPassword = System.getenv("KEYSTORE_PASSWORD")
+    // Permanent key, kept in the repository (by choice) so every new APK installs over the
+    // previous one – the in-app updater depends on that.
     signingConfigs {
-        if (releaseKey.exists() && !keyPassword.isNullOrEmpty()) {
-            create("release") {
-                storeFile = releaseKey
-                storePassword = keyPassword
-                keyAlias = System.getenv("KEY_ALIAS") ?: "shopping"
-                this.keyPassword = keyPassword
-            }
+        create("release") {
+            storeFile = rootProject.file("keystore/release.jks")
+            storePassword = "shoppinglist"
+            keyAlias = "shopping"
+            keyPassword = "shoppinglist"
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
