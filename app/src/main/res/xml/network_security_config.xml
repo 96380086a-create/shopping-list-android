@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NetFree (Israeli filtered internet) inspects HTTPS traffic with its own certificate.
+  Since Android 7 apps ignore user-installed certificates unless they opt in, so the app:
+   1. bundles NetFree's root/provider certificates (res/raw/netfree_ca.pem, taken from
+      github.com/Sivan22/ca-netfree), and
+   2. also trusts certificates the user installed on the phone (e.g. a newer NetFree one).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+            <certificates src="@raw/netfree_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

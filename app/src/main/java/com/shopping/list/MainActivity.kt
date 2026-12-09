@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
@@ -153,6 +154,7 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
     var renameDialog by remember { mutableStateOf(false) }
     var confirmDeleteList by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
+    var settingsDialog by remember { mutableStateOf(false) }
     var showBought by remember { mutableStateOf(false) }
 
     // Bought items leave the list but are kept, folded into a "נקנו" section at the bottom.
@@ -256,10 +258,11 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("עיצוב ורקע") },
+                                text = { Text("הגדרות") },
+                                leadingIcon = { Icon(Icons.Filled.Settings, contentDescription = null) },
                                 onClick = {
                                     menuOpen = false
-                                    styleDialog = true
+                                    settingsDialog = true
                                 },
                             )
                             HorizontalDivider()
@@ -407,6 +410,17 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
                 vm.edit(item, name, qty)
                 editing = null
             },
+        )
+    }
+
+    if (settingsDialog) {
+        SettingsDialog(
+            styleName = paper.name,
+            onOpenStyle = {
+                settingsDialog = false
+                styleDialog = true
+            },
+            onDismiss = { settingsDialog = false },
         )
     }
 
