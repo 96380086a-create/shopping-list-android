@@ -63,7 +63,7 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
     var voiceEngine by mutableStateOf(VoiceEngine.of(prefs.getString(KEY_VOICE, null) ?: ""))
         private set
 
-    fun setVoiceEngine(engine: VoiceEngine) {
+    fun chooseVoiceEngine(engine: VoiceEngine) {
         voiceEngine = engine
         prefs.edit().putString(KEY_VOICE, engine.id).apply()
     }
@@ -72,7 +72,7 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
     var cloudKey by mutableStateOf(prefs.getString(KEY_CLOUD_KEY, null) ?: "")
         private set
 
-    fun setCloudKey(key: String) {
+    fun saveCloudKey(key: String) {
         cloudKey = key.trim()
         prefs.edit().putString(KEY_CLOUD_KEY, cloudKey).apply()
     }

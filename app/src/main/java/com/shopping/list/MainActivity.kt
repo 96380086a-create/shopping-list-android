@@ -500,8 +500,8 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
         VoiceDialog(
             engine = vm.voiceEngine,
             cloudKey = vm.cloudKey,
-            onEngine = vm::setVoiceEngine,
-            onCloudKey = vm::setCloudKey,
+            onEngine = vm::chooseVoiceEngine,
+            onCloudKey = vm::saveCloudKey,
             onDismiss = { voiceDialog = false },
         )
     }
