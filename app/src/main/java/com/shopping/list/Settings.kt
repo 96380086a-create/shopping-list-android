@@ -1,6 +1,8 @@
 package com.shopping.list
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -63,8 +65,10 @@ private fun friendlyError(e: Throwable): String = when (e) {
 fun SettingsDialog(
     styleName: String,
     fontName: String,
+    voiceName: String,
     onOpenStyle: () -> Unit,
     onOpenFont: () -> Unit,
+    onOpenVoice: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -91,9 +95,13 @@ fun SettingsDialog(
 
     AlertDialog(
         onDismissRequest = { if (state !is UpdateState.Downloading) onDismiss() },
+        modifier = Modifier.padding(vertical = 8.dp),
         title = { Text("הגדרות") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 // Look & background
                 Row(
                     modifier = Modifier
@@ -133,6 +141,28 @@ fun SettingsDialog(
                     Column(Modifier.weight(1f)) {
                         Text("גופן", fontWeight = FontWeight.Medium)
                         Text(fontName, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
+                }
+
+                // Speech recognition
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenVoice)
+                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        androidx.compose.ui.res.painterResource(R.drawable.ic_mic),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("זיהוי דיבור", fontWeight = FontWeight.Medium)
+                        Text(voiceName, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = null)
                 }
@@ -224,6 +254,96 @@ fun SettingsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, enabled = state !is UpdateState.Downloading) { Text("סגור") }
+        },
+    )
+}
+
+@Composable
+fun VoiceDialog(
+    engine: VoiceEngine,
+    cloudKey: String,
+    onEngine: (VoiceEngine) -> Unit,
+    onCloudKey: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var key by remember { mutableStateOf(cloudKey) }
+    var packMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = {
+            onCloudKey(key)
+            onDismiss()
+        },
+        title = { Text("זיהוי דיבור") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                VoiceEngine.entries.forEach { option ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onEngine(option) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        androidx.compose.material3.RadioButton(selected = option == engine, onClick = { onEngine(option) })
+                        Column(Modifier.weight(1f).padding(top = 10.dp)) {
+                            Text(option.title, fontWeight = FontWeight.Medium)
+                            Text(option.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = 16.sp)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                when (engine) {
+                    VoiceEngine.Device -> {
+                        Text("עבודה ללא אינטרנט / בנטפרי", fontWeight = FontWeight.Medium)
+                        Text(
+                            "מורידים פעם אחת את חבילת העברית של גוגל, ומאז הזיהוי נעשה בתוך הטלפון בלי לפנות לשרתים.",
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                        OutlinedButton(
+                            onClick = { packMessage = downloadHebrewPack(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("הורד חבילת עברית") }
+                        packMessage?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, lineHeight = 16.sp) }
+                    }
+
+                    VoiceEngine.Dialog -> Text(
+                        "אם החלון של גוגל מציג שגיאת רשת בנטפרי – עבור לאפשרות הראשונה והורד את חבילת העברית.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                    )
+
+                    VoiceEngine.Cloud -> {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = key,
+                            onValueChange = { key = it.trim() },
+                            label = { Text("מפתח API") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(
+                            "איך משיגים מפתח: console.cloud.google.com ← פרויקט חדש ← APIs & Services ← הפעלת Cloud Speech-to-Text API ← Credentials ← Create credentials ← API key. " +
+                                "השירות דורש חשבון חיוב בגוגל; 60 הדקות הראשונות בכל חודש ללא תשלום. המפתח נשמר רק בטלפון.",
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onCloudKey(key)
+                onDismiss()
+            }) { Text("שמור") }
         },
     )
 }

@@ -1,6 +1,19 @@
 package com.shopping.list
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -153,6 +166,58 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
     var styleDialog by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
     var fontDialog by remember { mutableStateOf(false) }
+    var voiceDialog by remember { mutableStateOf(false) }
+
+    // ---- Add bar text and voice input ----
+    var draft by rememberSaveable { mutableStateOf("") }
+    val context = LocalContext.current
+    val voice = remember { VoiceInput(context.applicationContext, scope) }
+    DisposableEffect(Unit) { onDispose { voice.destroy() } }
+
+    fun voiceError(message: String) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            snackbar.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long)
+        }
+    }
+
+    fun startVoice() {
+        when (vm.voiceEngine) {
+            VoiceEngine.Device -> voice.startDevice(
+                onPartial = { draft = it },
+                onResult = { draft = it },
+                onError = ::voiceError,
+            )
+            VoiceEngine.Cloud -> voice.startCloud(vm.cloudKey, onResult = { draft = it }, onError = ::voiceError)
+            VoiceEngine.Dialog -> Unit // handled by the activity launcher below
+        }
+    }
+
+    val googleDialog = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            ?.takeIf { it.isNotBlank() }?.let { draft = it }
+    }
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoice() else voiceError("כדי לזהות דיבור צריך לאשר גישה למיקרופון.")
+    }
+
+    fun onMic() {
+        if (voice.isActive) {
+            voice.stop()
+            return
+        }
+        if (vm.voiceEngine == VoiceEngine.Dialog) {
+            try {
+                googleDialog.launch(recognizeIntent(prompt = true))
+            } catch (_: ActivityNotFoundException) {
+                voiceError("לא נמצא במכשיר חלון זיהוי דיבור של גוגל. בחר מנוע אחר בהגדרות ← זיהוי דיבור.")
+            }
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) startVoice() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
     var showBought by remember { mutableStateOf(false) }
 
     // Bought items leave the list but are kept, folded into a "נקנו" section at the bottom.
@@ -308,10 +373,17 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
         },
         bottomBar = {
             AddBar(
-                onAdd = { text ->
-                    val (name, qty) = parseInput(text)
-                    vm.add(name, qty)
+                text = draft,
+                onTextChange = { draft = it },
+                onAdd = {
+                    if (draft.isNotBlank()) {
+                        val (name, qty) = parseInput(draft)
+                        vm.add(name, qty)
+                        draft = ""
+                    }
                 },
+                voiceState = voice.state,
+                onMic = ::onMic,
                 modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
             )
         },
@@ -407,6 +479,11 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
         SettingsDialog(
             styleName = paper.name,
             fontName = if (vm.fontId == AUTO_FONT) "אוטומטי (${font.name})" else font.name,
+            voiceName = vm.voiceEngine.title,
+            onOpenVoice = {
+                settingsDialog = false
+                voiceDialog = true
+            },
             onOpenStyle = {
                 settingsDialog = false
                 styleDialog = true
@@ -416,6 +493,16 @@ private fun ShoppingScreen(vm: ShoppingViewModel) {
                 fontDialog = true
             },
             onDismiss = { settingsDialog = false },
+        )
+    }
+
+    if (voiceDialog) {
+        VoiceDialog(
+            engine = vm.voiceEngine,
+            cloudKey = vm.cloudKey,
+            onEngine = vm::setVoiceEngine,
+            onCloudKey = vm::setCloudKey,
+            onDismiss = { voiceDialog = false },
         )
     }
 
@@ -610,15 +697,18 @@ private fun BoughtHeader(
 }
 
 @Composable
-private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun AddBar(
+    text: String,
+    onTextChange: (String) -> Unit,
+    onAdd: () -> Unit,
+    voiceState: VoiceState,
+    onMic: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val paper = LocalPaper.current
-    var text by remember { mutableStateOf("") }
-    val submit = {
-        if (text.isNotBlank()) {
-            onAdd(text)
-            text = ""
-        }
-    }
+    val listening = voiceState is VoiceState.Listening
+    val level = (voiceState as? VoiceState.Listening)?.level ?: 0f
+    val pulse by animateFloatAsState(if (listening) 1f + level * 0.35f else 1f, label = "mic")
     Box(modifier = Modifier.background(paper.bar).then(modifier)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -626,14 +716,23 @@ private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
         ) {
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it },
-                placeholder = { Text("הוסף פריט…", fontSize = 15.sp) },
+                onValueChange = onTextChange,
+                placeholder = {
+                    Text(
+                        when (voiceState) {
+                            is VoiceState.Listening -> "מקשיב… דבר עכשיו"
+                            VoiceState.Working -> "מזהה…"
+                            VoiceState.Idle -> "הוסף פריט…"
+                        },
+                        fontSize = 15.sp,
+                    )
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 // Keep the keyboard open after adding, so several items can be typed in a row.
-                keyboardActions = KeyboardActions(onDone = { submit() }),
+                keyboardActions = KeyboardActions(onDone = { onAdd() }),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = paper.page,
                     unfocusedContainerColor = paper.page,
@@ -641,8 +740,29 @@ private fun AddBar(onAdd: (String) -> Unit, modifier: Modifier = Modifier) {
                 ),
                 modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(6.dp))
-            FilledIconButton(onClick = submit, modifier = Modifier.size(48.dp)) {
+            Spacer(Modifier.width(4.dp))
+            // Microphone: tap to speak, tap again to stop. Red and pulsing while listening.
+            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                if (voiceState == VoiceState.Working) {
+                    CircularProgressIndicator(Modifier.size(40.dp), strokeWidth = 2.dp, color = paper.accent)
+                }
+                IconButton(
+                    onClick = onMic,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .scale(pulse)
+                        .clip(CircleShape)
+                        .background(if (listening) MaterialTheme.colorScheme.error else paper.accent.copy(alpha = 0.12f)),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_mic),
+                        contentDescription = if (listening) "הפסק הקלטה" else "הוספה בדיבור",
+                        tint = if (listening) MaterialTheme.colorScheme.onError else paper.accent,
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            FilledIconButton(onClick = onAdd, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Add, contentDescription = "הוסף")
             }
         }

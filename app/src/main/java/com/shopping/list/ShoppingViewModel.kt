@@ -60,6 +60,23 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString(KEY_FONT, id).apply()
     }
 
+    var voiceEngine by mutableStateOf(VoiceEngine.of(prefs.getString(KEY_VOICE, null) ?: ""))
+        private set
+
+    fun setVoiceEngine(engine: VoiceEngine) {
+        voiceEngine = engine
+        prefs.edit().putString(KEY_VOICE, engine.id).apply()
+    }
+
+    /** Google Cloud Speech-to-Text API key, only for [VoiceEngine.Cloud]. Stays on the phone. */
+    var cloudKey by mutableStateOf(prefs.getString(KEY_CLOUD_KEY, null) ?: "")
+        private set
+
+    fun setCloudKey(key: String) {
+        cloudKey = key.trim()
+        prefs.edit().putString(KEY_CLOUD_KEY, cloudKey).apply()
+    }
+
     private var lastDeleted: Pair<Int, Item>? = null
     private var lastCleared: List<Item> = emptyList()
     private var lastDeletedList: Pair<Int, ShoppingList>? = null
@@ -262,5 +279,7 @@ class ShoppingViewModel(app: Application) : AndroidViewModel(app) {
         const val KEY_OLD_ITEMS = "items"
         const val KEY_STYLE = "style"
         const val KEY_FONT = "font"
+        const val KEY_VOICE = "voice_engine"
+        const val KEY_CLOUD_KEY = "cloud_speech_key"
     }
 }
